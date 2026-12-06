@@ -21,7 +21,7 @@ A API fica em `http://localhost:3333/api`. O banco SQLite fica no volume `api-da
 
 ```bash
 docker compose up -d mongo
-go run .
+go run ./cmd/taskflow
 ```
 
 ## Variáveis de ambiente
@@ -48,11 +48,11 @@ VITE_USE_MOCK=false
 
 | Arquivo | O que tem |
 |---|---|
-| `main.go` | configuração, conexões e rotas |
-| `db.go` | abertura do SQLite (com o schema) e do Mongo |
-| `http.go` | helpers de JSON, formato de erro e CORS |
-| `auth.go` | cadastro, login, `/auth/me`, JWT e auditoria |
-| `tasks.go` | CRUD de tarefas e regras de subtarefa |
+| `cmd/taskflow/main.go` | configuração, conexões e rotas |
+| `cmd/taskflow/db.go` | abertura do SQLite (com o schema) e do Mongo |
+| `cmd/taskflow/http.go` | helpers de JSON, formato de erro e CORS |
+| `cmd/taskflow/auth.go` | cadastro, login, `/auth/me`, JWT e auditoria |
+| `cmd/taskflow/tasks.go` | CRUD de tarefas e regras de subtarefa |
 
 ## Rotas
 

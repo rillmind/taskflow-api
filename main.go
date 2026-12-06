@@ -54,4 +54,8 @@ func main() {
 
 func (a *app) routes(mux *http.ServeMux) {
 	mux.HandleFunc("/", notFound)
+
+	mux.HandleFunc("POST /api/auth/register", a.register)
+	mux.HandleFunc("POST /api/auth/login", a.login)
+	mux.HandleFunc("GET /api/auth/me", a.requireAuth(a.me))
 }

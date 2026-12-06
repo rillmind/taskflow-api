@@ -44,15 +44,16 @@ VITE_API_URL=http://localhost:3333/api
 VITE_USE_MOCK=false
 ```
 
-## Arquivos
+## Estrutura
 
-| Arquivo | O que tem |
+| Caminho | O que tem |
 |---|---|
 | `cmd/taskflow/main.go` | configuração, conexões e rotas |
-| `cmd/taskflow/db.go` | abertura do SQLite (com o schema) e do Mongo |
-| `cmd/taskflow/http.go` | helpers de JSON, formato de erro e CORS |
-| `cmd/taskflow/auth.go` | cadastro, login, `/auth/me`, JWT e auditoria |
-| `cmd/taskflow/tasks.go` | CRUD de tarefas e regras de subtarefa |
+| `internal/database` | abertura do SQLite (com o schema) e do Mongo |
+| `internal/httpx` | helpers de JSON, formato de erro e CORS |
+| `internal/auth` | cadastro, login, `/auth/me`, JWT e middleware de autenticação |
+| `internal/audit` | gravação da auditoria no SQLite (`task_audit`) |
+| `internal/tasks` | CRUD de tarefas e regras de subtarefa |
 
 ## Rotas
 

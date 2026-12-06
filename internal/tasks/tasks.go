@@ -1,4 +1,4 @@
-package main
+package tasks
 
 import (
 	"context"
@@ -12,7 +12,16 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	"taskflow/internal/audit"
+	"taskflow/internal/auth"
+	"taskflow/internal/httpx"
 )
+
+type Handler struct {
+	Tasks *mongo.Collection
+	Audit *audit.Logger
+}
 
 type Task struct {
 	ID          bson.ObjectID  `bson:"_id" json:"id"`
@@ -33,10 +42,10 @@ var (
 	statuses   = []string{"pending", "in_progress", "completed"}
 )
 
-func (a *app) listTasks(w http.ResponseWriter, r *http.Request) {
-	all, err := a.findTasks(r.Context(), bson.M{"userId": userID(r)})
+func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
+	all, err := h.findTasks(r.Context(), bson.M{"userId": auth.UserID(r)})
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 
@@ -58,32 +67,32 @@ func (a *app) listTasks(w http.ResponseWriter, r *http.Request) {
 		tasks = append(tasks, task)
 	}
 
-	writeJSON(w, http.StatusOK, map[string][]Task{"tasks": tasks})
+	httpx.WriteJSON(w, http.StatusOK, map[string][]Task{"tasks": tasks})
 }
 
-func (a *app) getTask(w http.ResponseWriter, r *http.Request) {
-	task, err := a.findTask(r.Context(), userID(r), r.PathValue("id"))
+func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
+	task, err := h.findTask(r.Context(), auth.UserID(r), r.PathValue("id"))
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		taskNotFound(w)
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 
 	if task.ParentID == nil {
-		task.Subtasks, err = a.findSubtasks(r.Context(), task)
+		task.Subtasks, err = h.findSubtasks(r.Context(), task)
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]Task{"task": task})
+	httpx.WriteJSON(w, http.StatusOK, map[string]Task{"task": task})
 }
 
-func (a *app) createTask(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Title       string  `json:"title"`
 		Description string  `json:"description"`
@@ -92,7 +101,7 @@ func (a *app) createTask(w http.ResponseWriter, r *http.Request) {
 		DueDate     *string `json:"dueDate"`
 		ParentID    *string `json:"parentId"`
 	}
-	if !readJSON(w, r, &body) {
+	if !httpx.ReadJSON(w, r, &body) {
 		return
 	}
 
@@ -103,7 +112,7 @@ func (a *app) createTask(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	task := Task{
 		ID:          bson.NewObjectID(),
-		UserID:      userID(r),
+		UserID:      auth.UserID(r),
 		Title:       strings.TrimSpace(body.Title),
 		Description: strings.TrimSpace(body.Description),
 		Priority:    body.Priority,
@@ -114,30 +123,30 @@ func (a *app) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if message := validateTask(task); message != "" {
-		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", message)
+		httpx.WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", message)
 		return
 	}
 
 	if body.ParentID != nil && *body.ParentID != "" {
-		parent, err := a.findTask(r.Context(), task.UserID, *body.ParentID)
+		parent, err := h.findTask(r.Context(), task.UserID, *body.ParentID)
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			writeError(w, http.StatusNotFound, "TASK_NOT_FOUND", "Tarefa principal não encontrada.")
+			httpx.WriteError(w, http.StatusNotFound, "TASK_NOT_FOUND", "Tarefa principal não encontrada.")
 			return
 		}
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		if parent.ParentID != nil {
-			writeError(w, http.StatusBadRequest, "NESTING_LIMIT_EXCEEDED",
+			httpx.WriteError(w, http.StatusBadRequest, "NESTING_LIMIT_EXCEEDED",
 				"Limite de 1 nível: não é permitido criar subtarefa dentro de outra subtarefa.")
 			return
 		}
 		task.ParentID = &parent.ID
 	}
 
-	if _, err := a.tasks.InsertOne(r.Context(), task); err != nil {
-		internalError(w, err)
+	if _, err := h.Tasks.InsertOne(r.Context(), task); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 
@@ -145,11 +154,11 @@ func (a *app) createTask(w http.ResponseWriter, r *http.Request) {
 		task.Subtasks = []Task{}
 	}
 
-	a.audit(task.UserID, "task_create", task.ID.Hex())
-	writeJSON(w, http.StatusCreated, map[string]Task{"task": task})
+	h.Audit.Log(task.UserID, "task_create", task.ID.Hex())
+	httpx.WriteJSON(w, http.StatusCreated, map[string]Task{"task": task})
 }
 
-func (a *app) updateTask(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Title       *string         `json:"title"`
 		Description *string         `json:"description"`
@@ -157,17 +166,17 @@ func (a *app) updateTask(w http.ResponseWriter, r *http.Request) {
 		Status      *string         `json:"status"`
 		DueDate     json.RawMessage `json:"dueDate"`
 	}
-	if !readJSON(w, r, &body) {
+	if !httpx.ReadJSON(w, r, &body) {
 		return
 	}
 
-	task, err := a.findTask(r.Context(), userID(r), r.PathValue("id"))
+	task, err := h.findTask(r.Context(), auth.UserID(r), r.PathValue("id"))
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		taskNotFound(w)
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 
@@ -188,57 +197,57 @@ func (a *app) updateTask(w http.ResponseWriter, r *http.Request) {
 	if body.DueDate != nil {
 		var dueDate *string
 		if err := json.Unmarshal(body.DueDate, &dueDate); err != nil {
-			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "Data de entrega inválida.")
+			httpx.WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "Data de entrega inválida.")
 			return
 		}
 		task.DueDate = normalizeDueDate(dueDate)
 	}
 
 	if message := validateTask(task); message != "" {
-		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", message)
+		httpx.WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", message)
 		return
 	}
 
 	if task.ParentID == nil {
-		task.Subtasks, err = a.findSubtasks(r.Context(), task)
+		task.Subtasks, err = h.findSubtasks(r.Context(), task)
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 	}
 
 	if task.Status == "completed" && hasOpenSubtasks(task) {
-		writeError(w, http.StatusConflict, "PARENT_HAS_OPEN_SUBTASKS",
+		httpx.WriteError(w, http.StatusConflict, "PARENT_HAS_OPEN_SUBTASKS",
 			"Conclua ou remova todas as subtarefas pendentes antes de concluir a tarefa principal.")
 		return
 	}
 
 	task.UpdatedAt = time.Now().UTC().Truncate(time.Millisecond)
-	if _, err := a.tasks.ReplaceOne(r.Context(), bson.M{"_id": task.ID}, task); err != nil {
-		internalError(w, err)
+	if _, err := h.Tasks.ReplaceOne(r.Context(), bson.M{"_id": task.ID}, task); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 
-	a.audit(task.UserID, "task_update", task.ID.Hex())
-	writeJSON(w, http.StatusOK, map[string]Task{"task": task})
+	h.Audit.Log(task.UserID, "task_update", task.ID.Hex())
+	httpx.WriteJSON(w, http.StatusOK, map[string]Task{"task": task})
 }
 
-func (a *app) deleteTask(w http.ResponseWriter, r *http.Request) {
-	task, err := a.findTask(r.Context(), userID(r), r.PathValue("id"))
+func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
+	task, err := h.findTask(r.Context(), auth.UserID(r), r.PathValue("id"))
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		taskNotFound(w)
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 
 	ids := []bson.ObjectID{task.ID}
 	if task.ParentID == nil {
-		subtasks, err := a.findSubtasks(r.Context(), task)
+		subtasks, err := h.findSubtasks(r.Context(), task)
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		for _, subtask := range subtasks {
@@ -247,16 +256,16 @@ func (a *app) deleteTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filter := bson.M{"userId": task.UserID, "_id": bson.M{"$in": ids}}
-	if _, err := a.tasks.DeleteMany(r.Context(), filter); err != nil {
-		internalError(w, err)
+	if _, err := h.Tasks.DeleteMany(r.Context(), filter); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 
-	a.audit(task.UserID, "task_delete", task.ID.Hex())
-	writeJSON(w, http.StatusOK, map[string][]bson.ObjectID{"deletedIds": ids})
+	h.Audit.Log(task.UserID, "task_delete", task.ID.Hex())
+	httpx.WriteJSON(w, http.StatusOK, map[string][]bson.ObjectID{"deletedIds": ids})
 }
 
-func (a *app) findTask(ctx context.Context, userID, id string) (Task, error) {
+func (h *Handler) findTask(ctx context.Context, userID, id string) (Task, error) {
 	var task Task
 
 	objectID, err := bson.ObjectIDFromHex(id)
@@ -264,16 +273,16 @@ func (a *app) findTask(ctx context.Context, userID, id string) (Task, error) {
 		return task, mongo.ErrNoDocuments
 	}
 
-	err = a.tasks.FindOne(ctx, bson.M{"_id": objectID, "userId": userID}).Decode(&task)
+	err = h.Tasks.FindOne(ctx, bson.M{"_id": objectID, "userId": userID}).Decode(&task)
 	return task, err
 }
 
-func (a *app) findSubtasks(ctx context.Context, parent Task) ([]Task, error) {
-	return a.findTasks(ctx, bson.M{"userId": parent.UserID, "parentId": parent.ID})
+func (h *Handler) findSubtasks(ctx context.Context, parent Task) ([]Task, error) {
+	return h.findTasks(ctx, bson.M{"userId": parent.UserID, "parentId": parent.ID})
 }
 
-func (a *app) findTasks(ctx context.Context, filter bson.M) ([]Task, error) {
-	cursor, err := a.tasks.Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "createdAt", Value: 1}}))
+func (h *Handler) findTasks(ctx context.Context, filter bson.M) ([]Task, error) {
+	cursor, err := h.Tasks.Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "createdAt", Value: 1}}))
 	if err != nil {
 		return nil, err
 	}
@@ -358,5 +367,5 @@ func validateTask(task Task) string {
 }
 
 func taskNotFound(w http.ResponseWriter) {
-	writeError(w, http.StatusNotFound, "TASK_NOT_FOUND", "Tarefa não encontrada.")
+	httpx.WriteError(w, http.StatusNotFound, "TASK_NOT_FOUND", "Tarefa não encontrada.")
 }

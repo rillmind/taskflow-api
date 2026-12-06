@@ -1,4 +1,4 @@
-package main
+package httpx
 
 import (
 	"encoding/json"
@@ -11,7 +11,7 @@ type apiError struct {
 	Message string `json:"message"`
 }
 
-func writeJSON(w http.ResponseWriter, status int, body any) {
+func WriteJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(body); err != nil {
@@ -19,25 +19,25 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	}
 }
 
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]apiError{"error": {Code: code, Message: message}})
+func WriteError(w http.ResponseWriter, status int, code, message string) {
+	WriteJSON(w, status, map[string]apiError{"error": {Code: code, Message: message}})
 }
 
-func internalError(w http.ResponseWriter, err error) {
+func InternalError(w http.ResponseWriter, err error) {
 	log.Printf("erro interno: %v", err)
-	writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Erro interno no servidor.")
+	WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Erro interno no servidor.")
 }
 
-func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+func ReadJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
-		writeError(w, http.StatusBadRequest, "INVALID_BODY", "Corpo da requisição inválido.")
+		WriteError(w, http.StatusBadRequest, "INVALID_BODY", "Corpo da requisição inválido.")
 		return false
 	}
 	return true
 }
 
-func cors(origin string, next http.Handler) http.Handler {
+func CORS(origin string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
@@ -51,6 +51,6 @@ func cors(origin string, next http.Handler) http.Handler {
 	})
 }
 
-func notFound(w http.ResponseWriter, r *http.Request) {
-	writeError(w, http.StatusNotFound, "NOT_FOUND", "Rota não encontrada.")
+func NotFound(w http.ResponseWriter, r *http.Request) {
+	WriteError(w, http.StatusNotFound, "NOT_FOUND", "Rota não encontrada.")
 }

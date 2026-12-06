@@ -1,4 +1,4 @@
-package main
+package database
 
 import (
 	"context"
@@ -11,6 +11,9 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	_ "modernc.org/sqlite"
 )
+
+// TimeLayout é o formato das datas gravadas no SQLite.
+const TimeLayout = "2006-01-02T15:04:05.000Z"
 
 const schema = `
 CREATE TABLE IF NOT EXISTS users (
@@ -30,7 +33,7 @@ CREATE TABLE IF NOT EXISTS task_audit (
 );
 `
 
-func openSQLite(path string) (*sql.DB, error) {
+func OpenSQLite(path string) (*sql.DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
@@ -48,7 +51,7 @@ func openSQLite(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-func openMongo(uri, dbName string) (*mongo.Client, *mongo.Collection, error) {
+func OpenMongo(uri, dbName string) (*mongo.Client, *mongo.Collection, error) {
 	client, err := mongo.Connect(options.Client().ApplyURI(uri))
 	if err != nil {
 		return nil, nil, err

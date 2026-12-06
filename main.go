@@ -58,4 +58,10 @@ func (a *app) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/auth/register", a.register)
 	mux.HandleFunc("POST /api/auth/login", a.login)
 	mux.HandleFunc("GET /api/auth/me", a.requireAuth(a.me))
+
+	mux.HandleFunc("GET /api/tasks", a.requireAuth(a.listTasks))
+	mux.HandleFunc("POST /api/tasks", a.requireAuth(a.createTask))
+	mux.HandleFunc("GET /api/tasks/{id}", a.requireAuth(a.getTask))
+	mux.HandleFunc("PATCH /api/tasks/{id}", a.requireAuth(a.updateTask))
+	mux.HandleFunc("DELETE /api/tasks/{id}", a.requireAuth(a.deleteTask))
 }

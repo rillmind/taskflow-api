@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
+	github.com/skudra-go/ant v0.6.0
 	go.mongodb.org/mongo-driver/v2 v2.10.1
 	golang.org/x/crypto v0.60.0
 	modernc.org/sqlite v1.64.0

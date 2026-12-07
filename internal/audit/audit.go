@@ -1,28 +1,30 @@
 package audit
 
 import (
-	"database/sql"
+	"context"
 	"log"
-	"time"
+	"strconv"
 
 	"taskflow/internal/database"
 )
 
 type Logger struct {
-	DB *sql.DB
+	DB *database.AppDB
 }
 
 func (l *Logger) Log(userID, action, taskID string) {
-	var task any
-	if taskID != "" {
-		task = taskID
+	uid, err := strconv.ParseInt(userID, 10, 64)
+	if err != nil {
+		log.Printf("erro ao gravar auditoria: id de usuário inválido %q", userID)
+		return
 	}
 
-	_, err := l.DB.Exec(
-		"INSERT INTO task_audit (user_id, action, task_id, created_at) VALUES (?, ?, ?, ?)",
-		userID, action, task, time.Now().UTC().Format(database.TimeLayout),
-	)
-	if err != nil {
+	entry := &database.TaskAudit{UserID: uid, Action: action, CreatedAt: database.Now()}
+	if taskID != "" {
+		entry.TaskID = &taskID
+	}
+
+	if err := l.DB.TaskAudit.Insert(context.Background(), entry); err != nil {
 		log.Printf("erro ao gravar auditoria: %v", err)
 	}
 }

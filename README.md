@@ -5,7 +5,9 @@ Back-end em Go (só `net/http`, sem framework) para o [front-end TaskFlow](https
 - **SQLite** (relacional): tabelas `users` e `task_audit` (`user_id` é FK para `users.id`).
 - **MongoDB** (não relacional): coleção `tasks`, com subtarefas ligadas pelo `parentId`.
 
-Dependências: drivers do SQLite (`modernc.org/sqlite`, sem CGO) e do Mongo, `bcrypt` para senhas e `golang-jwt` para o token.
+Dependências: ORM [`ant`](https://pkg.go.dev/github.com/skudra-go/ant) para o SQLite (consultas com ponteiros para os campos, sem strings), drivers do SQLite (`modernc.org/sqlite`, sem CGO) e do Mongo, `bcrypt` para senhas e `golang-jwt` para o token.
+
+Precisa de Go 1.27 ou mais novo (o `ant` usa métodos genéricos).
 
 ## Rodando
 
@@ -49,7 +51,7 @@ VITE_USE_MOCK=false
 | Caminho | O que tem |
 |---|---|
 | `cmd/taskflow/main.go` | configuração, conexões e rotas |
-| `internal/database` | abertura do SQLite (com o schema) e do Mongo |
+| `internal/database` | abertura do SQLite (models do `ant` e schema em SQL) e do Mongo |
 | `internal/httpx` | helpers de JSON, formato de erro e CORS |
 | `internal/auth` | cadastro, login, `/auth/me`, JWT e middleware de autenticação |
 | `internal/audit` | gravação da auditoria no SQLite (`task_audit`) |

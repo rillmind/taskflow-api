@@ -24,7 +24,7 @@ func main() {
 	port := getenv("PORT", "3333")
 	corsOrigin := getenv("CORS_ORIGIN", "http://localhost:5173")
 
-	db, err := database.OpenSQLite(getenv("SQLITE_PATH", "data/taskflow.db"))
+	db, err := database.OpenSQLite(context.Background(), getenv("SQLITE_PATH", "data/taskflow.db"))
 	if err != nil {
 		log.Fatalf("erro ao abrir sqlite: %v", err)
 	}

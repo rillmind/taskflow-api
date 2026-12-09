@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
 	"net/mail"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/skudra-go/ant"
 	"golang.org/x/crypto/bcrypt"
 
 	"taskflow/internal/audit"
@@ -19,7 +19,7 @@ import (
 )
 
 type Handler struct {
-	DB        *sql.DB
+	DB        *database.AppDB
 	JWTSecret []byte
 	Audit     *audit.Logger
 }
@@ -29,6 +29,15 @@ type User struct {
 	Name      string `json:"name"`
 	Email     string `json:"email"`
 	CreatedAt string `json:"createdAt"`
+}
+
+func toUser(u *database.User) User {
+	return User{
+		ID:        strconv.FormatInt(u.ID, 10),
+		Name:      u.Name,
+		Email:     u.Email,
+		CreatedAt: u.CreatedAt.String(),
+	}
 }
 
 type authResponse struct {
@@ -64,39 +73,24 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var exists bool
-	if err := h.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM users WHERE email = ?)", email).Scan(&exists); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if exists {
-		httpx.WriteError(w, http.StatusConflict, "EMAIL_ALREADY_EXISTS", "Este e-mail já está cadastrado.")
-		return
-	}
-
 	hash, err := bcrypt.GenerateFromPassword([]byte(body.Password), bcrypt.DefaultCost)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 
-	createdAt := time.Now().UTC().Format(database.TimeLayout)
-	result, err := h.DB.Exec(
-		"INSERT INTO users (name, email, password_hash, created_at) VALUES (?, ?, ?, ?)",
-		name, email, string(hash), createdAt,
-	)
-	if err != nil {
-		httpx.InternalError(w, err)
+	user := &database.User{Name: name, Email: email, PasswordHash: string(hash), CreatedAt: database.Now()}
+	err = h.DB.Users.Insert(r.Context(), user)
+	if ant.IsUniqueViolation(err) {
+		httpx.WriteError(w, http.StatusConflict, "EMAIL_ALREADY_EXISTS", "Este e-mail já está cadastrado.")
 		return
 	}
-	id, err := result.LastInsertId()
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 
-	user := User{ID: strconv.FormatInt(id, 10), Name: name, Email: email, CreatedAt: createdAt}
-	h.respondWithToken(w, http.StatusCreated, user, "register")
+	h.respondWithToken(w, http.StatusCreated, toUser(user), "register")
 }
 
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
@@ -110,13 +104,8 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 
 	email := strings.ToLower(strings.TrimSpace(body.Email))
 
-	var user User
-	var hash string
-	err := h.DB.QueryRow(
-		"SELECT id, name, email, created_at, password_hash FROM users WHERE email = ?", email,
-	).Scan(&user.ID, &user.Name, &user.Email, &user.CreatedAt, &hash)
-
-	if errors.Is(err, sql.ErrNoRows) {
+	user, err := h.DB.Users.Where(ant.Eq(&database.Users.Email, email)).Single(r.Context())
+	if errors.Is(err, ant.ErrNotFound) {
 		httpx.WriteError(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", "E-mail ou senha incorretos.")
 		return
 	}
@@ -124,17 +113,17 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(body.Password)) != nil {
+	if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(body.Password)) != nil {
 		httpx.WriteError(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", "E-mail ou senha incorretos.")
 		return
 	}
 
-	h.respondWithToken(w, http.StatusOK, user, "login")
+	h.respondWithToken(w, http.StatusOK, toUser(user), "login")
 }
 
 func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
-	user, err := h.findUser(UserID(r))
-	if errors.Is(err, sql.ErrNoRows) {
+	user, err := h.findUser(r.Context(), UserID(r))
+	if errors.Is(err, ant.ErrNotFound) {
 		httpx.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Usuário da sessão não encontrado.")
 		return
 	}
@@ -142,14 +131,15 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]User{"user": user})
+	httpx.WriteJSON(w, http.StatusOK, map[string]User{"user": toUser(user)})
 }
 
-func (h *Handler) findUser(id string) (User, error) {
-	var user User
-	err := h.DB.QueryRow("SELECT id, name, email, created_at FROM users WHERE id = ?", id).
-		Scan(&user.ID, &user.Name, &user.Email, &user.CreatedAt)
-	return user, err
+func (h *Handler) findUser(ctx context.Context, id string) (*database.User, error) {
+	key, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return nil, ant.ErrNotFound
+	}
+	return h.DB.Users.Find(ctx, key)
 }
 
 func (h *Handler) respondWithToken(w http.ResponseWriter, status int, user User, action string) {
